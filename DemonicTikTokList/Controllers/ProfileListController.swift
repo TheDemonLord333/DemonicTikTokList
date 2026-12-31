@@ -132,6 +132,22 @@ final class ProfileListController {
         return profile
     }
 
+    // MARK: - Teilen aus TikTok
+
+    /// Fügt ein aus einer anderen App geteiltes Profil hinzu. Es gelten dieselben Prüfungen
+    /// wie beim manuellen Hinzufügen; bereits gespeicherte Profile werden mit Username gemeldet.
+    @discardableResult
+    func importSharedText(_ text: String) async throws -> TikTokProfile {
+        guard let rawLink = SharedLinkImport.extractLink(from: text) else {
+            throw ProfileImportError.noLinkFound
+        }
+        let link = try await resolveLink(rawLink)
+        guard !ProfileDuplicateDetector.isDuplicate(username: link.username, existingUsernames: existingUsernames()) else {
+            throw ProfileImportError.alreadyInList(username: link.username)
+        }
+        return try addProfile(link)
+    }
+
     // MARK: - Bearbeiten
 
     /// Übernimmt die Änderungen aus dem Bearbeitungsformular.
