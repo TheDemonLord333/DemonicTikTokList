@@ -16,6 +16,8 @@ struct ContentView: View {
     @State private var profileBeingEdited: TikTokProfile?
     @State private var profilePendingDeletion: TikTokProfile?
     @State private var errorAlert: ErrorAlert?
+    @State private var isImporting = false
+    @State private var importBanner: String?
 
     private let opener: any ProfileURLOpening
 
@@ -37,6 +39,9 @@ struct ContentView: View {
                 }
             }
             .animation(.easeInOut(duration: 0.25), value: profiles.isEmpty)
+            .overlay(alignment: .bottom) { importStatusOverlay }
+            .animation(.spring(duration: 0.35), value: isImporting)
+            .animation(.spring(duration: 0.35), value: importBanner)
             .navigationTitle("Demonic TikTok List")
             .toolbarBackground(Theme.background.opacity(0.9), for: .navigationBar)
             .toolbar { toolbarContent }
@@ -74,6 +79,94 @@ struct ContentView: View {
             }
             .task {
                 await controller.performLaunchMaintenance()
+            }
+            .onOpenURL(perform: handleOpenURL)
+        }
+    }
+
+    // MARK: - Teilen aus TikTok
+
+    @ViewBuilder
+    private var importStatusOverlay: some View {
+        if isImporting {
+            statusCapsule {
+                ProgressView()
+                    .tint(.white)
+                Text("Geteiltes Profil wird hinzugefügt …")
+            }
+        } else if let importBanner {
+            statusCapsule {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(Theme.spotifyGreen)
+                Text(importBanner)
+            }
+        }
+    }
+
+    private func statusCapsule<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 10) {
+            content()
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(Theme.textPrimary)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .background(Capsule().fill(Theme.cardElevated))
+        .overlay(Capsule().strokeBorder(Theme.glowStroke, lineWidth: 1))
+        .shadow(color: Theme.blurple.opacity(0.35), radius: 14, y: 4)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 24)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Wird von der Share-Extension über `demonictiktoklist://add?link=…` aufgerufen.
+    private func handleOpenURL(_ url: URL) {
+        guard let sharedText = SharedLinkImport.sharedText(from: url) else { return }
+
+        // Offene Sheets und Dialoge schließen, damit Ergebnis oder Fehler sichtbar werden.
+        let hadPresentation = isAddingProfile || profileBeingEdited != nil
+            || profilePendingDeletion != nil || errorAlert != nil
+        isAddingProfile = false
+        profileBeingEdited = nil
+        profilePendingDeletion = nil
+        errorAlert = nil
+        isEditing = false
+        importBanner = nil
+        isImporting = true
+
+        Task {
+            if hadPresentation {
+                // SwiftUI zeigt einen Alert erst, wenn das vorherige Sheet ganz geschlossen ist.
+                try? await Task.sleep(for: .milliseconds(650))
+            }
+            do {
+                let profile = try await controller.importSharedText(sharedText)
+                isImporting = false
+                showImportBanner("@\(profile.username) wurde hinzugefügt")
+            } catch ProfileImportError.alreadyInList(let username) {
+                isImporting = false
+                errorAlert = ErrorAlert(
+                    title: "Profil bereits in der Liste",
+                    message: "@\(username) ist bereits in deiner Liste."
+                )
+            } catch {
+                isImporting = false
+                errorAlert = ErrorAlert(
+                    title: "Profil konnte nicht hinzugefügt werden",
+                    message: (error as? LocalizedError)?.errorDescription
+                        ?? "Der geteilte Link konnte nicht verarbeitet werden."
+                )
+            }
+        }
+    }
+
+    private func showImportBanner(_ text: String) {
+        importBanner = text
+        Task {
+            try? await Task.sleep(for: .seconds(2.5))
+            if importBanner == text {
+                importBanner = nil
             }
         }
     }
